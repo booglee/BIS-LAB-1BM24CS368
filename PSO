@@ -1,0 +1,113 @@
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+
+
+class PSODogHealthSelector:
+
+  def __init__(self, n_particles=10, n_iterations=20, w=0.7,
+               c1=1.5, c2=1.5):
+    self.n_particles = n_particles
+    self.n_iterations = n_iterations
+    self.w = w
+    self.c1 = c1
+    self.c2 = c2
+
+  def _sigmoid(self, values):
+    return 1 / (1 + np.exp(-np.clip(values, -20, 20)))
+
+  def fit(self, X, y):
+    n_features = X.shape[1]
+    rng = np.random.default_rng(42)
+
+    X_train, X_val, y_train, y_val = train_test_split(
+        X, y, test_size=0.3, random_state=42
+    )
+
+    # Particle positions represent continuous feature weights.
+    # Their binary forms represent whether a health indicator is selected.
+    positions = rng.uniform(-1, 1, (self.n_particles, n_features))
+    velocities = rng.uniform(-0.5, 0.5, (self.n_particles, n_features))
+
+    personal_best_positions = positions.copy()
+    personal_best_subsets = np.zeros((self.n_particles, n_features), dtype=bool)
+    personal_best_scores = np.zeros(self.n_particles)
+
+    global_best_subset = None
+    global_best_position = None
+    global_best_accuracy = 0.0
+
+    for _ in range(self.n_iterations):
+      for particle in range(self.n_particles):
+        subset = rng.random(n_features) < self._sigmoid(positions[particle])
+
+        # Ensure at least one health indicator is selected.
+        if not np.any(subset):
+          subset[rng.integers(0, n_features)] = True
+
+        clf = RandomForestClassifier(n_estimators=50, random_state=42)
+        clf.fit(X_train[:, subset], y_train)
+        preds = clf.predict(X_val[:, subset])
+        accuracy = accuracy_score(y_val, preds)
+
+        if accuracy > personal_best_scores[particle]:
+          personal_best_scores[particle] = accuracy
+          personal_best_positions[particle] = positions[particle].copy()
+          personal_best_subsets[particle] = subset.copy()
+
+        if accuracy > global_best_accuracy:
+          global_best_accuracy = accuracy
+          global_best_subset = subset.copy()
+          global_best_position = positions[particle].copy()
+
+      for particle in range(self.n_particles):
+        r1 = rng.random(n_features)
+        r2 = rng.random(n_features)
+
+        velocities[particle] = (
+            self.w * velocities[particle]
+            + self.c1 * r1 * (personal_best_positions[particle] - positions[particle])
+            + self.c2 * r2 * (global_best_position - positions[particle])
+        )
+
+        positions[particle] += velocities[particle]
+
+    self.best_subset_ = global_best_subset
+    self.best_accuracy_ = global_best_accuracy
+    return self
+
+
+# --- Example Usage with Simulated Canine Health Vitals ---
+if __name__ == "__main__":
+  feature_names = [
+      "Heart_Rate_BPM",
+      "Body_Temp_C",
+      "Daily_Steps",
+      "Sleep_Hours",
+      "Food_Intake_g",
+      "Water_Intake_ml",
+      "Bark_Frequency",
+      "Coat_Gloss_Index",
+  ]
+
+  # Generate synthetic dataset (200 dogs, 8 health indicators, 4 truly informative)
+  X, y = make_classification(
+      n_samples=200,
+      n_features=len(feature_names),
+      n_informative=4,
+      n_redundant=2,
+      random_state=42,
+  )
+
+  # Run Particle Swarm Optimization
+  pso = PSODogHealthSelector(n_particles=12, n_iterations=15)
+  pso.fit(X, y)
+
+  selected_indicators = [
+      name for name, keep in zip(feature_names, pso.best_subset_) if keep
+  ]
+
+  print(f"Optimal Health Prediction Accuracy: {pso.best_accuracy_:.2%}")
+  print("Selected Key Dog Health Indicators:", selected_indicators)
