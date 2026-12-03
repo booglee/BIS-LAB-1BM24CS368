@@ -1,0 +1,125 @@
+import numpy as np
+import networkx as nx
+import math
+import random
+
+class CuckooSearchPacketLoss:
+    def __init__(self, graph, source, target, n_nests=20, pa=0.25, max_iter=100, beta=1.5):
+        self.graph = graph
+        self.source = source
+        self.target = target
+        self.n_nests = n_nests        # Population size (number of paths)
+        self.pa = pa                  # Discovery/abandonment probability
+        self.max_iter = max_iter      # Maximum iterations
+        self.beta = beta              # Levy flight parameter
+        
+        # Pre-generate all simple paths as the discrete search space
+        self.all_paths = list(nx.all_simple_paths(self.graph, source=self.source, target=self.target))
+        if not self.all_paths:
+            raise ValueError("No valid path exists between source and target.")
+            
+        self.num_paths = len(self.all_paths)
+        # Initialize nests as continuous indices mapped to discrete paths
+        self.nests = np.random.uniform(0, self.num_paths - 1, self.n_nests)
+        self.fitness = np.array([self.calculate_packet_loss(idx) for idx in self.nests])
+
+    def get_path(self, continuous_idx):
+        """Maps a continuous nest position to a discrete network path."""
+        idx = int(np.clip(round(continuous_idx), 0, self.num_paths - 1))
+        return self.all_paths[idx]
+
+    def calculate_packet_loss(self, continuous_idx):
+        """
+        Fitness function: Calculates end-to-end packet loss probability for a path.
+        Total Delivery Rate = Product of (1 - link_loss) for all links in the path.
+        Total Packet Loss = 1 - Total Delivery Rate.
+        """
+        path = self.get_path(continuous_idx)
+        delivery_prob = 1.0
+        
+        for i in range(len(path) - 1):
+            u, v = path[i], path[i + 1]
+            link_loss = self.graph[u][v]['loss']
+            delivery_prob *= (1.0 - link_loss)
+            
+        total_loss = 1.0 - delivery_prob
+        return total_loss
+
+    def levy_flight(self):
+        """Generates a step size using Mantegna's algorithm for Levy flights."""
+        num = math.gamma(1 + self.beta) * math.sin(math.pi * self.beta / 2)
+        den = math.gamma((1 + self.beta) / 2) * self.beta * (2 ** ((self.beta - 1) / 2))
+        sigma = (num / den) ** (1 / self.beta)
+        
+        u = np.random.normal(0, sigma)
+        v = np.random.normal(0, 1)
+        step = u / (abs(v) ** (1 / self.beta))
+        return step
+
+    def optimize(self):
+        """Runs the Cuckoo Search optimization loop."""
+        best_idx = np.argmin(self.fitness)
+        best_nest = self.nests[best_idx]
+        best_loss = self.fitness[best_idx]
+
+        for _ in range(self.max_iter):
+            # 1. Generate new solutions via Levy flights
+            for i in range(self.n_nests):
+                step_size = 0.5 * self.levy_flight() * (self.nests[i] - best_nest)
+                new_nest = np.clip(self.nests[i] + step_size, 0, self.num_paths - 1)
+                new_loss = self.calculate_packet_loss(new_nest)
+
+                # Replace a randomly chosen nest if the new solution is better
+                j = random.randint(0, self.n_nests - 1)
+                if new_loss < self.fitness[j]:
+                    self.nests[j] = new_nest
+                    self.fitness[j] = new_loss
+
+            # 2. Abandon a fraction (pa) of worse nests and build new ones
+            worst_nests_count = int(self.pa * self.n_nests)
+            worst_indices = np.argsort(self.fitness)[-worst_nests_count:]
+            
+            for idx in worst_indices:
+                self.nests[idx] = np.random.uniform(0, self.num_paths - 1)
+                self.fitness[idx] = self.calculate_packet_loss(self.nests[idx])
+
+            # 3. Update the global best solution
+            current_best_idx = np.argmin(self.fitness)
+            if self.fitness[current_best_idx] < best_loss:
+                best_loss = self.fitness[current_best_idx]
+                best_nest = self.nests[current_best_idx]
+
+        return self.get_path(best_nest), best_loss
+
+# --- Example Usage ---
+if __name__ == "__main__":
+    # Create a sample network topology with packet loss probabilities on each link
+    G = nx.Graph()
+    edges = [
+        ('Router_A', 'Router_B', 0.05),
+        ('Router_A', 'Router_C', 0.02),
+        ('Router_B', 'Router_D', 0.04),
+        ('Router_C', 'Router_D', 0.08),
+        ('Router_C', 'Router_E', 0.01),
+        ('Router_D', 'Router_F', 0.03),
+        ('Router_E', 'Router_F', 0.02),
+        ('Router_B', 'Router_E', 0.06)
+    ]
+    
+    for u, v, loss in edges:
+        G.add_edge(u, v, loss=loss)
+
+    # Initialize and run Cuckoo Search
+    cs = CuckooSearchPacketLoss(
+        graph=G, 
+        source='Router_A', 
+        target='Router_F', 
+        n_nests=15, 
+        pa=0.25, 
+        max_iter=50
+    )
+    
+    optimal_path, min_packet_loss = cs.optimize()
+    
+    print(f"Optimal Routing Path: {' -> '.join(optimal_path)}")
+    print(f"Minimum End-to-End Packet Loss: {min_packet_loss * 100:.2f}%")
