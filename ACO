@@ -1,3 +1,111 @@
-# PSO replaces ACO
+import numpy as np
 
-This implementation is now maintained in `PSO`. Particle Swarm Optimization is used for dog health feature selection.
+class AntColonyTSP:
+    def __init__(self, distances, n_ants=20, n_iterations=100, alpha=1.0, beta=2.0, evaporation=0.5, q=100.0):
+        self.distances = distances
+        self.n_cities = len(distances)
+        self.n_ants = n_ants
+        self.n_iterations = n_iterations
+        self.alpha = alpha            # Pheromone importance
+        self.beta = beta              # Distance heuristic importance
+        self.evaporation = evaporation  # Pheromone evaporation rate
+        self.q = q                    # Pheromone deposit factor
+
+        # Initialize pheromones uniformly
+        self.pheromone = np.ones((self.n_cities, self.n_cities)) / self.n_cities
+
+        # Heuristic visibility (1 / distance), avoiding division by zero on diagonal
+        with np.errstate(divide='ignore'):
+            self.visibility = 1.0 / self.distances
+        self.visibility[np.isinf(self.visibility)] = 0.0
+
+    def run(self):
+        best_tour = None
+        best_length = float('inf')
+
+        for _ in range(self.n_iterations):
+            all_tours = []
+            all_lengths = []
+
+            for _ in range(self.n_ants):
+                tour = self._construct_tour()
+                length = self._tour_length(tour)
+                all_tours.append(tour)
+                all_lengths.append(length)
+
+                if length < best_length:
+                    best_length = length
+                    best_tour = tour
+
+            self._update_pheromones(all_tours, all_lengths)
+
+        return best_tour, best_length
+
+    def _construct_tour(self):
+        start_city = np.random.randint(self.n_cities)
+        tour = [start_city]
+        visited = set(tour)
+
+        while len(tour) < self.n_cities:
+            current = tour[-1]
+            next_city = self._select_next_city(current, visited)
+            tour.append(next_city)
+            visited.add(next_city)
+
+        return tour
+
+    def _select_next_city(self, current, visited):
+        unvisited = [c for c in range(self.n_cities) if c not in visited]
+        pheromone = self.pheromone[current, unvisited] ** self.alpha
+        visibility = self.visibility[current, unvisited] ** self.beta
+
+        weights = pheromone * visibility
+        if weights.sum() == 0:
+            return np.random.choice(unvisited)
+
+        probabilities = weights / weights.sum()
+        return np.random.choice(unvisited, p=probabilities)
+
+    def _tour_length(self, tour):
+        total = 0.0
+        for i in range(len(tour)):
+            from_city = tour[i]
+            to_city = tour[(i + 1) % self.n_cities]  # Return to start
+            total += self.distances[from_city, to_city]
+        return total
+
+    def _update_pheromones(self, all_tours, all_lengths):
+        # Evaporate existing pheromones
+        self.pheromone *= (1.0 - self.evaporation)
+
+        # Deposit new pheromones proportional to tour quality
+        for tour, length in zip(all_tours, all_lengths):
+            deposit = self.q / length
+            for i in range(len(tour)):
+                u = tour[i]
+                v = tour[(i + 1) % self.n_cities]
+                self.pheromone[u, v] += deposit
+                self.pheromone[v, u] += deposit  # Symmetric TSP
+
+
+# --- Example Usage ---
+if __name__ == "__main__":
+    np.random.seed(42)
+
+    # Generate 10 random 2D city coordinates and compute Euclidean distance matrix
+    coords = np.random.rand(10, 2) * 100
+    diff = coords[:, np.newaxis, :] - coords[np.newaxis, :, :]
+    dist_matrix = np.sqrt(np.sum(diff ** 2, axis=-1))
+
+    aco = AntColonyTSP(
+        distances=dist_matrix,
+        n_ants=25,
+        n_iterations=100,
+        alpha=1.0,
+        beta=3.0,
+        evaporation=0.5
+    )
+
+    best_tour, best_distance = aco.run()
+    print(f"Best Tour: {best_tour}")
+    print(f"Best Distance: {best_distance:.2f}")
