@@ -1,0 +1,164 @@
+import numpy as np
+
+
+# ==========================================
+# 1. Reservoir Simulation & Objective Function
+# ==========================================
+def reservoir_objective(releases):
+  """Evaluates a candidate release schedule over T time steps.
+
+  Objective: Minimize squared water deficit + penalties for storage violations.
+  """
+  # Reservoir parameters (e.g., in Million Cubic Meters, MCM)
+  S_init = 50.0  # Initial storage
+  S_min = 20.0  # Minimum dead storage
+  S_max = 100.0  # Maximum reservoir capacity
+
+  # Sample 12-month inflows and downstream water demands
+  inflows = np.array(
+      [15.0, 12.0, 18.0, 25.0, 40.0, 55.0, 45.0, 30.0, 20.0, 15.0, 14.0, 16.0]
+  )
+  demands = np.array(
+      [20.0, 20.0, 22.0, 25.0, 30.0, 35.0, 35.0, 30.0, 25.0, 22.0, 20.0, 20.0]
+  )
+
+  storage = S_init
+  total_deficit_sq = 0.0
+  penalty = 0.0
+  penalty_weight = 1000.0
+
+  for t in range(len(releases)):
+    R_t = releases[t]
+    I_t = inflows[t]
+    D_t = demands[t]
+
+    # Water balance equation: S(t+1) = S(t) + I(t) - R(t)
+    next_storage = storage + I_t - R_t
+
+    # Penalize violations of min and max storage limits
+    if next_storage < S_min:
+      penalty += penalty_weight * (S_min - next_storage) ** 2
+      next_storage = S_min
+    elif next_storage > S_max:
+      penalty += penalty_weight * (next_storage - S_max) ** 2
+      next_storage = S_max
+
+    # Calculate water supply deficit (only penalize when release < demand)
+    deficit = max(0.0, D_t - R_t)
+    total_deficit_sq += deficit**2
+
+    storage = next_storage
+
+  # Optional: Penalize if ending storage drops below initial storage
+  if storage < S_init:
+    penalty += 500.0 * (S_init - storage) ** 2
+
+  return total_deficit_sq + penalty
+
+
+# ==========================================
+# 2. Grey Wolf Optimizer (GWO)
+# ==========================================
+def grey_wolf_optimizer(obj_func, dim, lb, ub, num_wolves=30, max_iter=200):
+  """Standard Grey Wolf Optimizer (Mirjalili et al., 2014).
+
+  - obj_func: objective function to minimize
+  - dim: number of decision variables (e.g., 12 months)
+  - lb, ub: lower and upper bounds for releases
+  """
+  # Initialize Alpha, Beta, and Delta positions and scores
+  alpha_pos = np.zeros(dim)
+  alpha_score = float("inf")
+
+  beta_pos = np.zeros(dim)
+  beta_score = float("inf")
+
+  delta_pos = np.zeros(dim)
+  delta_score = float("inf")
+
+  # Initialize wolf pack positions randomly within bounds
+  positions = np.random.uniform(low=lb, high=ub, size=(num_wolves, dim))
+  convergence_curve = np.zeros(max_iter)
+
+  # Main optimization loop
+  for iteration in range(max_iter):
+    # Evaluate fitness and update Alpha, Beta, Delta
+    for i in range(num_wolves):
+      # Enforce release bounds
+      positions[i] = np.clip(positions[i], lb, ub)
+      fitness = obj_func(positions[i])
+
+      if fitness < alpha_score:
+        delta_score = beta_score
+        delta_pos = beta_pos.copy()
+        beta_score = alpha_score
+        beta_pos = alpha_pos.copy()
+        alpha_score = fitness
+        alpha_pos = positions[i].copy()
+      elif fitness < beta_score:
+        delta_score = beta_score
+        delta_pos = beta_pos.copy()
+        beta_score = fitness
+        beta_pos = positions[i].copy()
+      elif fitness < delta_score:
+        delta_score = fitness
+        delta_pos = positions[i].copy()
+
+    # Parameter 'a' decreases linearly from 2 to 0
+    a = 2.0 - iteration * (2.0 / max_iter)
+
+    # Update position of each search agent
+    for i in range(num_wolves):
+      for j in range(dim):
+        # Update relative to Alpha
+        r1, r2 = np.random.rand(), np.random.rand()
+        A1 = 2.0 * a * r1 - a
+        C1 = 2.0 * r2
+        D_alpha = abs(C1 * alpha_pos[j] - positions[i, j])
+        X1 = alpha_pos[j] - A1 * D_alpha
+
+        # Update relative to Beta
+        r1, r2 = np.random.rand(), np.random.rand()
+        A2 = 2.0 * a * r1 - a
+        C2 = 2.0 * r2
+        D_beta = abs(C2 * beta_pos[j] - positions[i, j])
+        X2 = beta_pos[j] - A2 * D_beta
+
+        # Update relative to Delta
+        r1, r2 = np.random.rand(), np.random.rand()
+        A3 = 2.0 * a * r1 - a
+        C3 = 2.0 * r2
+        D_delta = abs(C3 * delta_pos[j] - positions[i, j])
+        X3 = delta_pos[j] - A3 * D_delta
+
+        # New position is the average of the three top wolves
+        positions[i, j] = (X1 + X2 + X3) / 3.0
+
+    convergence_curve[iteration] = alpha_score
+
+  return alpha_pos, alpha_score, convergence_curve
+
+
+# ==========================================
+# 3. Run the Optimization
+# ==========================================
+if __name__ == "__main__":
+  np.random.seed(42)  # For reproducible results
+
+  months = 12
+  min_release = 5.0  # Minimum environmental/operational release
+  max_release = 45.0  # Maximum outlet capacity
+
+  best_releases, best_cost, history = grey_wolf_optimizer(
+      obj_func=reservoir_objective,
+      dim=months,
+      lb=min_release,
+      ub=max_release,
+      num_wolves=40,
+      max_iter=300,
+  )
+
+  print(f"Best Objective Score (Cost + Penalty): {best_cost:.4f}\n")
+  print("Optimal Monthly Releases (MCM):")
+  for m, rel in enumerate(best_releases, start=1):
+    print(f"  Month {m:2d}: {rel:.2f}")
