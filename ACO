@@ -1,0 +1,108 @@
+import numpy as np
+from sklearn.datasets import make_classification
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score
+from sklearn.model_selection import train_test_split
+
+
+class ACODogHealthSelector:
+
+  def __init__(self, n_ants=10, n_iterations=20, alpha=1.0, beta=1.0, rho=0.2):
+    self.n_ants = n_ants  # Number of artificial ants
+    self.n_iterations = n_iterations  # Number of optimization cycles
+    self.alpha = alpha  # Pheromone importance weight
+    self.beta = beta  # Heuristic importance weight
+    self.rho = rho  # Pheromone evaporation rate
+
+  def fit(self, X, y):
+    n_features = X.shape[1]
+    # Initialize pheromone trails equally for all health indicators
+    pheromones = np.ones(n_features)
+
+    # Heuristic information: correlation magnitude with health status
+    heuristic = np.abs(
+        [np.corrcoef(X[:, i], y)[0, 1] for i in range(n_features)]
+    )
+    heuristic = np.nan_to_num(heuristic, nan=0.1) + 0.1
+
+    best_subset = None
+    best_accuracy = 0.0
+
+    X_train, X_val, y_train, y_val = train_test_split(
+        X, y, test_size=0.3, random_state=42
+    )
+
+    for iteration in range(self.n_iterations):
+      all_subsets = []
+      all_accuracies = []
+
+      for ant in range(self.n_ants):
+        # Calculate selection probabilities based on pheromones and heuristics
+        probs = (pheromones**self.alpha) * (heuristic**self.beta)
+        probs = probs / np.max(probs)  # Normalize to [0, 1]
+
+        # Ant selects a subset of health features
+        subset = np.random.rand(n_features) < probs
+
+        # Ensure at least one feature is selected
+        if not np.any(subset):
+          subset[np.random.randint(0, n_features)] = True
+
+        # Evaluate the selected health indicators using a classifier
+        clf = RandomForestClassifier(n_estimators=50, random_state=42)
+        clf.fit(X_train[:, subset], y_train)
+        preds = clf.predict(X_val[:, subset])
+        acc = accuracy_score(y_val, preds)
+
+        all_subsets.append(subset)
+        all_accuracies.append(acc)
+
+        # Track the best indicator subset found
+        if acc > best_accuracy:
+          best_accuracy = acc
+          best_subset = subset.copy()
+
+      # Evaporate old pheromones
+      pheromones *= 1 - self.rho
+
+      # Deposit new pheromones proportional to classification accuracy
+      for subset, acc in zip(all_subsets, all_accuracies):
+        pheromones[subset] += acc**2
+
+    self.best_subset_ = best_subset
+    self.best_accuracy_ = best_accuracy
+    return self
+
+
+# --- Example Usage with Simulated Canine Health Vitals ---
+if __name__ == "__main__":
+  feature_names = [
+      "Heart_Rate_BPM",
+      "Body_Temp_C",
+      "Daily_Steps",
+      "Sleep_Hours",
+      "Food_Intake_g",
+      "Water_Intake_ml",
+      "Bark_Frequency",
+      "Coat_Gloss_Index",
+  ]
+
+  # Generate synthetic dataset (200 dogs, 8 health indicators, 4 truly informative)
+  X, y = make_classification(
+      n_samples=200,
+      n_features=len(feature_names),
+      n_informative=4,
+      n_redundant=2,
+      random_state=42,
+  )
+
+  # Run Ant Colony Optimization
+  aco = ACODogHealthSelector(n_ants=12, n_iterations=15)
+  aco.fit(X, y)
+
+  selected_indicators = [
+      name for name, keep in zip(feature_names, aco.best_subset_) if keep
+  ]
+
+  print(f"Optimal Health Prediction Accuracy: {aco.best_accuracy_:.2%}")
+  print("Selected Key Dog Health Indicators:", selected_indicators)
