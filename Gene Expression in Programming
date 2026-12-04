@@ -1,0 +1,16 @@
+import random
+
+# Chromosome: [Head (operator), Tail (input 1), Tail (input 2)]
+gene = ['*', '1', '1']
+
+while True:
+    # Decode & test on x = 5 (target is 5 + 5 = 10)
+    expr = gene[1] + gene[0] + gene[2]
+    if eval(expr, {'x': 5}) == 10:
+        break
+
+    # Mutate 1 random spot (Head gets '+' or '*', Tail gets 'x' or '1')
+    i = random.randint(0, 2)
+    gene[i] = random.choice(['+', '*'] if i == 0 else ['x', '1'])
+
+print("Solved:", gene)  # Output: ['+', 'x', 'x']
